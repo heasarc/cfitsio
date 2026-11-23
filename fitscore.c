@@ -3319,6 +3319,14 @@ void ffcdsp(char *tform,    /* value of an ASCII table TFORMn keyword */
         return;    /* illegal TFORM string (possibly even harmful) */
     }
 
+    /* only digits and a decimal point may follow the format letter; */
+    /* anything else would become part of the printf conversion */
+    if (strspn(tform + ii + 1, "0123456789.") != strlen(tform + ii + 1))
+    {
+        cform[0] = '\0';
+        return;    /* illegal TDISP string */
+    }
+
     cform[0] = '%';  /* start the format string */
 
     strcpy(&cform[1], &tform[ii + 1]); /* append the width and decimal code */
