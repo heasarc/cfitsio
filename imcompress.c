@@ -5427,7 +5427,7 @@ int imcomp_get_compressed_image_par(fitsfile *infptr, int *status)
         }
         rowFactor = ((infptr->Fptr)->znaxis[ii] - 1) / 
                   (infptr->Fptr)->tilesize[ii]+ 1;
-        if (rowFactor == 0.0 || expect_nrows > LONG_MAX/rowFactor)
+        if (rowFactor == 0 || expect_nrows > LONG_MAX/rowFactor)
         {
            ffpmsg("numerical overflow in imcomp_get_compressed_image_par");
            return(*status = DATA_DECOMPRESSION_ERR);          
