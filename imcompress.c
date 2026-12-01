@@ -1476,6 +1476,15 @@ int imcomp_calc_max_elem (int comptype, int nx, int zbitpix, int blocksize)
         else
             return( (int) (nx * 4.4 + 26));   /* will be compressing 32-bit int array */
     }
+    else if (comptype == PLIO_1)
+    {
+        /* pl_p2li writes a 7-word header, then in the worst case 3 short
+           words per pixel (a 2-word "set high value" for a jump > 4095,
+           plus a 1-word run).  This happens when adjacent nonzero pixels
+           alternate by more than 4095, e.g. 1, 5000, 1, 5000, ...       */
+
+        return((int) ((3 * (size_t) nx + 7) * sizeof(short)));
+    }
     else
         return(nx * sizeof(int));
 }
@@ -5418,7 +5427,7 @@ int imcomp_get_compressed_image_par(fitsfile *infptr, int *status)
         }
         rowFactor = ((infptr->Fptr)->znaxis[ii] - 1) / 
                   (infptr->Fptr)->tilesize[ii]+ 1;
-        if (expect_nrows > LONG_MAX/rowFactor)
+        if (rowFactor == 0.0 || expect_nrows > LONG_MAX/rowFactor)
         {
            ffpmsg("numerical overflow in imcomp_get_compressed_image_par");
            return(*status = DATA_DECOMPRESSION_ERR);          
