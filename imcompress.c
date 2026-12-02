@@ -3665,6 +3665,12 @@ int fits_write_compressed_img(fitsfile *fptr,   /* I - FITS file pointer     */
         }
 
         tilesize[ii] = (fptr->Fptr)->tilesize[ii];
+        if (tilesize[ii] < 1)
+        {
+            ffpmsg("invalid tile size <= 0 (fits_write_compressed_img)");
+            free(buffer);
+            return(*status = DATA_COMPRESSION_ERR);
+        }        
         tiledim[ii] = (naxis[ii] - 1) / tilesize[ii] + 1;
         ftile[ii]   = (fpixel[ii] - 1)   / tilesize[ii] + 1;
         ltile[ii]   = minvalue((lpixel[ii] - 1) / tilesize[ii] + 1, 
@@ -4536,7 +4542,7 @@ int fits_read_compressed_img(fitsfile *fptr,   /* I - FITS file pointer      */
 
     if (buffer == NULL)
     {
-	    ffpmsg("Out of memory (fits_read_compress_img)");
+	    ffpmsg("Out of memory (fits_read_compressed_img)");
 	    return (*status = MEMORY_ALLOCATION);
     }
 	
@@ -4547,7 +4553,7 @@ int fits_read_compressed_img(fitsfile *fptr,   /* I - FITS file pointer      */
 
         if (bnullarray == NULL)
         {
-	    ffpmsg("Out of memory (fits_read_compress_img)");
+	    ffpmsg("Out of memory (fits_read_compressed_img)");
             free(buffer);
 	    return (*status = MEMORY_ALLOCATION);
         }
@@ -4596,6 +4602,14 @@ int fits_read_compressed_img(fitsfile *fptr,   /* I - FITS file pointer      */
         }
 
         tilesize[ii] = (fptr->Fptr)->tilesize[ii];
+        if (tilesize[ii] < 1)
+        {
+            ffpmsg("invalid tile size <= 0 (fits_read_compressed_img)");
+            if (nullcheck == 2)
+                free(bnullarray);
+            free(buffer);
+            return(*status = DATA_DECOMPRESSION_ERR);
+        }        
         tiledim[ii] = (naxis[ii] - 1) / tilesize[ii] + 1;
         ftile[ii]   = (fpixel[ii] - 1)   / tilesize[ii] + 1;
         ltile[ii]   = minvalue((lpixel[ii] - 1) / tilesize[ii] + 1, 
@@ -4732,7 +4746,7 @@ int fits_read_write_compressed_img(fitsfile *fptr,   /* I - FITS file pointer   
 
     if (!fits_is_compressed_image(fptr, status) )
     {
-        ffpmsg("CHDU is not a compressed image (fits_read_compressed_img)");
+        ffpmsg("CHDU is not a compressed image (fits_read_write_compressed_img)");
         return(*status = DATA_DECOMPRESSION_ERR);
     }
 
@@ -4831,7 +4845,7 @@ int fits_read_write_compressed_img(fitsfile *fptr,   /* I - FITS file pointer   
 
     if (buffer == NULL)
     {
-	    ffpmsg("Out of memory (fits_read_compress_img)");
+	    ffpmsg("Out of memory (fits_read_write_compressed_img)");
 	    return (*status = MEMORY_ALLOCATION);
     }
 
@@ -4874,6 +4888,12 @@ int fits_read_write_compressed_img(fitsfile *fptr,   /* I - FITS file pointer   
         }
 
         tilesize[ii] = (fptr->Fptr)->tilesize[ii];
+        if (tilesize[ii] < 1)
+        {
+            ffpmsg("invalid tile size <= 0 (fits_read_write_compressed_img)");
+            free(buffer);
+            return(*status = DATA_DECOMPRESSION_ERR);
+        }        
         tiledim[ii] = (naxis[ii] - 1) / tilesize[ii] + 1;
         ftile[ii]   = (fpixel[ii] - 1)   / tilesize[ii] + 1;
         ltile[ii]   = minvalue((lpixel[ii] - 1) / tilesize[ii] + 1, 
@@ -5414,9 +5434,9 @@ int imcomp_get_compressed_image_par(fitsfile *infptr, int *status)
         tstatus = 0;
 	ffgky (infptr, TLONG, keyword, &(infptr->Fptr)->tilesize[ii], NULL, 
                &tstatus);
-        if ((infptr->Fptr)->tilesize[ii] == 0)
+        if ((infptr->Fptr)->tilesize[ii] <= 0)
         {
-           ffpmsg("invalid ZTILE value = 0 in compressed image");
+           ffpmsg("invalid ZTILE value <= 0 in compressed image");
            return (*status = DATA_DECOMPRESSION_ERR);
         }
         
