@@ -557,6 +557,83 @@ test_dither_seed(void)
 	fail_if(status != 0);
 }
 
+/*
+ * Round trip of a binary table with complex columns through
+ * fits_compress_table / fits_uncompress_table with GZIP_2 (issue #135).
+ * The writer stores complex columns unshuffled, so the reader must not
+ * reject them.
+ */
+static void
+test_compress_table_gzip2_complex(void)
+{
+	fitsfile *infptr, *cfptr, *ufptr;
+	int status = 0;
+	const long nrows = 2000;
+	char *ttype[] = { "C", "M", "E" };
+	char *tform[] = { "1C", "2M", "1E" };
+	char *tunit[] = { "", "", "" };
+	float *c, *cout, *e, *eout;
+	double *m, *mout;
+	long ii;
+
+	c = malloc(nrows * 2 * sizeof(float));
+	cout = malloc(nrows * 2 * sizeof(float));
+	m = malloc(nrows * 4 * sizeof(double));
+	mout = malloc(nrows * 4 * sizeof(double));
+	e = malloc(nrows * sizeof(float));
+	eout = malloc(nrows * sizeof(float));
+	fail_if(!c || !cout || !m || !mout || !e || !eout);
+
+	for (ii = 0; ii < nrows; ii++) {
+		c[2 * ii] = (float) ii * 0.5f;
+		c[2 * ii + 1] = (float) (-ii) * 0.25f;
+		m[4 * ii] = ii * 1.5;
+		m[4 * ii + 1] = -ii * 2.5;
+		m[4 * ii + 2] = ii * 1e-3;
+		m[4 * ii + 3] = 1e10 - ii;
+		e[ii] = (float) ii * 3.0f;
+	}
+
+	fits_create_file(&infptr, "!" test_path, &status);
+	fits_create_tbl(infptr, BINARY_TBL, 0, 3, ttype, tform, tunit,
+	                "DATA", &status);
+	fits_write_col(infptr, TCOMPLEX, 1, 1, 1, nrows, c, &status);
+	fits_write_col(infptr, TDBLCOMPLEX, 2, 1, 1, 2 * nrows, m, &status);
+	fits_write_col(infptr, TFLOAT, 3, 1, 1, nrows, e, &status);
+	fits_write_key(infptr, TSTRING, "FZALGOR", "GZIP_2", NULL, &status);
+	fits_flush_file(infptr, &status);
+	fail_if(status != 0);
+
+	fits_create_file(&cfptr, "!" test_path2, &status);
+	fits_create_img(cfptr, BYTE_IMG, 0, NULL, &status);
+	fail_if(status != 0);
+	fits_compress_table(infptr, cfptr, &status);
+	fail_if(status != 0);
+	fits_close_file(infptr, &status);
+
+	fits_create_file(&ufptr, "mem://", &status);
+	fits_create_img(ufptr, BYTE_IMG, 0, NULL, &status);
+	fits_movabs_hdu(cfptr, 2, NULL, &status);
+	fail_if(status != 0);
+	fits_uncompress_table(cfptr, ufptr, &status);
+	fail_if(status != 0);
+
+	fits_read_col(ufptr, TCOMPLEX, 1, 1, 1, nrows, NULL, cout, NULL, &status);
+	fits_read_col(ufptr, TDBLCOMPLEX, 2, 1, 1, 2 * nrows, NULL, mout, NULL,
+	              &status);
+	fits_read_col(ufptr, TFLOAT, 3, 1, 1, nrows, NULL, eout, NULL, &status);
+	fail_if(status != 0);
+	fail_if(memcmp(c, cout, nrows * 2 * sizeof(float)) != 0);
+	fail_if(memcmp(m, mout, nrows * 4 * sizeof(double)) != 0);
+	fail_if(memcmp(e, eout, nrows * sizeof(float)) != 0);
+
+	fits_close_file(ufptr, &status);
+	fits_close_file(cfptr, &status);
+	fail_if(status != 0);
+
+	free(c); free(cout); free(m); free(mout); free(e); free(eout);
+}
+
 int
 main(void)
 {
@@ -571,6 +648,7 @@ main(void)
 	test_is_compressed_uncompressed();
 	test_compress_byte_image();
 	test_dither_seed();
+	test_compress_table_gzip2_complex();
 
 	remove(test_path);
 	remove(test_path2);

@@ -9055,7 +9055,9 @@ int fits_uncompress_table(fitsfile *infptr, fitsfile *outfptr, int *status)
 	 ptr = (char *) (cm_buffer + cmajor_colstart[ii]);  /* initialize ptr to start of the column in the cm_buffer */
          if (rmajor_repeat[ii] > 0) {  /* skip columns with zero elements */
              if (coltype[ii] > 0) {  /* normal fixed length array columns */
-                 if (zctype[ii] == GZIP_2) {  /*  need to unshuffle the bytes */
+                 /* fits_compress_table does not shuffle the bytes of complex (C and M) */
+                 /* columns, although it labels them GZIP_2, so just transpose them */
+                 if (zctype[ii] == GZIP_2 && colcode[ii] != 'C' && colcode[ii] != 'M') {  /*  need to unshuffle the bytes */
 
 	             /* recombine the byte planes for the 2-byte, 4-byte, and 8-byte numeric columns */
 	             switch (colcode[ii]) {
