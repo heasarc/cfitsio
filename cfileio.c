@@ -7886,9 +7886,12 @@ int fftrun( fitsfile *fptr,    /* I - FITS file pointer           */
     (fptr->Fptr)->logfilesize = filesize;
     (fptr->Fptr)->bytepos = filesize;
     ffbfeof(fptr, status);   /* eliminate any buffers beyond current EOF */
-    return (*status = 
-     (*driverTable[(fptr->Fptr)->driver].truncate)((fptr->Fptr)->filehandle,
-     filesize) );
+    /* Do not replace a non-zero input status with 0 when truncate succeeds */
+    int tmpstatus = (*driverTable[(fptr->Fptr)->driver].truncate)((fptr->Fptr)->filehandle,
+     filesize);
+    if (tmpstatus)
+       *status = tmpstatus;
+    return (*status);
   }
   else
     return(*status);
