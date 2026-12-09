@@ -5387,6 +5387,11 @@ int imcomp_get_compressed_image_par(fitsfile *infptr, int *status)
 	/* by default start with 1st element of random sequence */
         (infptr->Fptr)->dither_seed = 1;  
     } else {
+        if (doffset < 1 || doffset > N_RANDOM)
+        {
+           ffpmsg("invalid ZDITHER0 value in file");
+           return (*status = DATA_DECOMPRESSION_ERR);
+        }
         (infptr->Fptr)->dither_seed = doffset;
     }
 
