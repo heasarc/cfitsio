@@ -78,9 +78,10 @@ float ffvers(float *version)  /* IO - version number */
       *version = (float)CFITSIO_MAJOR + (float)(.01*CFITSIO_MINOR)
                    + (float)(.0001*CFITSIO_MICRO);
 
-/*    *version = 4.7.0      Aug 2026 
+/*    *version = 4.8.0      Dec 2026 
 
    Previous releases:
+      *version = 4.7.0      Aug 2026
       *version = 4.6.4      Apr 2026
       *version = 4.6.3      Sep 2025
       *version = 4.6.2      Mar 2025 (autotools change only)

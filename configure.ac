@@ -2,7 +2,7 @@
 
 # Package name and version number:
 m4_define([v_maj], [4])
-m4_define([v_min], [7])
+m4_define([v_min], [8])
 m4_define([v_mic], [0])
 m4_define([project_version], [v_maj.v_min.v_mic])
 AC_INIT([cfitsio], [project_version])
@@ -18,7 +18,7 @@ AC_INIT([cfitsio], [project_version])
 #          implements all the interface numbers in the range from number
 #          current - age to current.
 
-m4_define([lt_cur], [10])
+m4_define([lt_cur], [11])
 #m4_define([lt_rev], [v_mic])
 #m4_define([lt_age], [v_min])
 #version_info="lt_cur:lt_rev:lt_age"
