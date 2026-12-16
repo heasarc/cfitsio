@@ -72,6 +72,65 @@ jobs:
     - name: Test Project
       run: ctest --test-dir build -C Release --output-on-failure
 
+  build-wasm:
+    name: build-wasm (Emscripten)
+    runs-on: ubuntu-latest
+    env:
+      EMSCRIPTEN_VERSION: 5.0.3
+      EMSDK_QUIET: 1
+
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v7
+
+    - name: Install Emscripten
+      run: |
+        git clone --depth 1 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+        "$RUNNER_TEMP/emsdk/emsdk" install "$EMSCRIPTEN_VERSION"
+        "$RUNNER_TEMP/emsdk/emsdk" activate "$EMSCRIPTEN_VERSION"
+
+    # zlib is an Emscripten port: build it first so that FIND_PACKAGE(ZLIB)
+    # finds it in the Emscripten sysroot.
+    - name: Build zlib
+      run: |
+        source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+        embuilder build zlib
+
+    - name: Configure CMake
+      run: |
+        source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+        emcmake cmake -B build \
+          -DCMAKE_BUILD_TYPE=Release \
+          -DBUILD_SHARED_LIBS=OFF \
+          -DUSE_CURL=OFF
+
+    - name: Build Project
+      run: |
+        source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+        cmake --build build
+
+    - name: Test Project
+      run: |
+        source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+        ctest --test-dir build --output-on-failure
+
+    # ctest only checks that testprog and cookbook exit successfully; also
+    # compare their output with the reference files.
+    - name: Testprog
+      working-directory: build
+      run: |
+        source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+        "$EMSDK_NODE" TestProg.js > testprog.lis
+        diff testprog.lis ../testprog.out
+        cmp testprog.fit ../testprog.std
+
+    - name: Cookbook
+      working-directory: build
+      run: |
+        source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+        "$EMSDK_NODE" cookbook.js > cookbook.lis
+        diff cookbook.lis ../cookbook.out
+
   build-default:
     runs-on: ${{ matrix.os }}
     continue-on-error: true
