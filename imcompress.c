@@ -5387,7 +5387,14 @@ int imcomp_get_compressed_image_par(fitsfile *infptr, int *status)
 	/* by default start with 1st element of random sequence */
         (infptr->Fptr)->dither_seed = 1;  
     } else {
-        if (doffset < 1 || doffset > N_RANDOM)
+        /* A value of zero or below is not an error at this point: it is the */
+        /* placeholder that imcomp_init_table writes while a compressed image */
+        /* is being created (0 = take the seed from the system clock, negative */
+        /* = from the checksum of the first tile).  The real seed, in the range */
+        /* 1 to N_RANDOM, replaces it when the first tile is compressed.  The */
+        /* lower limit is enforced in imcomp_decompress_tile, where the seed */
+        /* is used to index the table of random numbers. */
+        if (doffset > N_RANDOM)
         {
            ffpmsg("invalid ZDITHER0 value in file");
            return (*status = DATA_DECOMPRESSION_ERR);
@@ -6511,6 +6518,20 @@ int imcomp_decompress_tile (fitsfile *infptr,
     if (*status)  {  /* error uncompressing the tile */
             free(idata);
             return (*status);
+    }
+
+    /* The unquantize routines below index the table of N_RANDOM random */
+    /* numbers with the dithering seed, so a seed outside of the range */
+    /* 1 to N_RANDOM (a corrupt ZDITHER0 keyword) must not get that far. */
+    if ((datatype == TFLOAT || datatype == TDOUBLE) &&
+        (infptr->Fptr)->quantize_level != NO_QUANTIZE &&
+        ((infptr->Fptr)->quantize_method == SUBTRACTIVE_DITHER_1 ||
+         (infptr->Fptr)->quantize_method == SUBTRACTIVE_DITHER_2) &&
+        ((infptr->Fptr)->dither_seed < 1 || (infptr->Fptr)->dither_seed > N_RANDOM))
+    {
+        ffpmsg("invalid ZDITHER0 value in file");
+        free(idata);
+        return (*status = DATA_DECOMPRESSION_ERR);
     }
 
     /* ************************************************************* */

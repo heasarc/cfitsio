@@ -557,6 +557,214 @@ test_dither_seed(void)
 	fail_if(status != 0);
 }
 
+/*
+ * Helper: write a 64 x 64 floating point image (a gradient with some
+ * pixel to pixel scatter, so that the tiles get quantized) to test_path
+ * and compress it into test_path2 with the given dithering method and
+ * dithering seed request: 0 = take the seed from the system clock (the
+ * default), negative = take it from the checksum of the first tile,
+ * 1 to 10000 = use that seed.
+ */
+static void
+compress_float_image(float *original, int method, int seed)
+{
+	fitsfile *infptr, *outfptr;
+	int status = 0;
+	long naxes[2] = { 64, 64 };
+	int i;
+
+	for (i = 0; i < 64 * 64; i += 1) {
+		original[i] = (float)(i % 64)
+			+ (float)((i * 7919) % 101) / 101.0f;
+	}
+
+	fits_create_file(&infptr, "!" test_path, &status);
+	fail_if(status != 0);
+	fits_create_img(infptr, FLOAT_IMG, 2, naxes, &status);
+	fail_if(status != 0);
+	fits_write_img(infptr, TFLOAT, 1, 64 * 64, original, &status);
+	fail_if(status != 0);
+	fits_close_file(infptr, &status);
+	fail_if(status != 0);
+
+	fits_open_file(&infptr, test_path, READONLY, &status);
+	fail_if(status != 0);
+
+	fits_create_file(&outfptr, "!" test_path2, &status);
+	fail_if(status != 0);
+
+	fits_set_compression_type(outfptr, RICE_1, &status);
+	fail_if(status != 0);
+	fits_set_quantize_method(outfptr, method, &status);
+	fail_if(status != 0);
+	fits_set_dither_seed(outfptr, seed, &status);
+	fail_if(status != 0);
+
+	fits_img_compress(infptr, outfptr, &status);
+	fail_if(status != 0);
+
+	fits_close_file(infptr, &status);
+	fits_close_file(outfptr, &status);
+	fail_if(status != 0);
+}
+
+/*
+ * Helper: compress a floating point image with subtractive dithering and
+ * read it back.  While such an image is being written, its ZDITHER0
+ * keyword holds the seed request, which is zero or negative unless a
+ * seed was given; the finished file must have a seed in the range
+ * 1 to 10000.
+ */
+static void
+check_float_dither_roundtrip(int method, int seed)
+{
+	fitsfile *fptr;
+	int status = 0;
+	float *original, *decompressed;
+	int i, is_compressed, zdither0;
+
+	original = malloc(64 * 64 * sizeof *original);
+	decompressed = malloc(64 * 64 * sizeof *decompressed);
+	fail_if(original == NULL || decompressed == NULL);
+
+	compress_float_image(original, method, seed);
+
+	/* The compressed image is in HDU 2 */
+	fits_open_file(&fptr, test_path2, READONLY, &status);
+	fail_if(status != 0);
+	fits_movabs_hdu(fptr, 2, NULL, &status);
+	fail_if(status != 0);
+
+	is_compressed = fits_is_compressed_image(fptr, &status);
+	fail_if(status != 0);
+	fail_if(is_compressed != 1);
+
+	fits_read_key(fptr, TINT, "ZDITHER0", &zdither0, NULL, &status);
+	fail_if(status != 0);
+	fail_if(zdither0 < 1 || zdither0 > 10000);
+	if (seed > 0) {
+		fail_if(zdither0 != seed);
+	}
+
+	fits_read_img(fptr, TFLOAT, 1, 64 * 64, NULL, decompressed, NULL,
+		&status);
+	fail_if(status != 0);
+
+	/*
+	 * The compression is lossy: the pixel values are quantized in
+	 * steps of a fraction of the pixel to pixel scatter, which is
+	 * well below 1 here.
+	 */
+	for (i = 0; i < 64 * 64; i += 1) {
+		fail_if(fabs(decompressed[i] - original[i]) > 0.5);
+	}
+
+	fits_close_file(fptr, &status);
+	fail_if(status != 0);
+
+	free(original);
+	free(decompressed);
+}
+
+/*
+ * Test compression of floating point images with subtractive dithering
+ * for each way of choosing the dithering seed
+ */
+static void
+test_float_dither_seed_from_clock(void)
+{
+	check_float_dither_roundtrip(SUBTRACTIVE_DITHER_1, 0);
+	check_float_dither_roundtrip(SUBTRACTIVE_DITHER_2, 0);
+}
+
+static void
+test_float_dither_seed_from_checksum(void)
+{
+	check_float_dither_roundtrip(SUBTRACTIVE_DITHER_1, -1);
+	check_float_dither_roundtrip(SUBTRACTIVE_DITHER_2, -1);
+}
+
+static void
+test_float_dither_fixed_seed(void)
+{
+	check_float_dither_roundtrip(SUBTRACTIVE_DITHER_1, 1);
+	check_float_dither_roundtrip(SUBTRACTIVE_DITHER_1, 10000);
+	check_float_dither_roundtrip(SUBTRACTIVE_DITHER_2, 4321);
+}
+
+/*
+ * Helper: overwrite the value of the ZDITHER0 card of a FITS file
+ * without going through CFITSIO
+ */
+static void
+overwrite_zdither0(const char *path, int value)
+{
+	FILE *f;
+	char card[81];
+	long pos = 0;
+	int found = 0;
+
+	f = fopen(path, "r+b");
+	fail_if(f == NULL);
+
+	while (fread(card, 1, 80, f) == 80) {
+		if (strncmp(card, "ZDITHER0=", 9) == 0) {
+			memset(card, ' ', 80);
+			sprintf(card, "ZDITHER0= %20d", value);
+			card[30] = ' ';  /* replace the terminating null */
+			fail_if(fseek(f, pos, SEEK_SET) != 0);
+			fail_if(fwrite(card, 1, 80, f) != 80);
+			found = 1;
+			break;
+		}
+		pos += 80;
+	}
+
+	fail_if(fclose(f) != 0);
+	fail_if(!found);
+}
+
+/*
+ * Test that a compressed floating point image with a ZDITHER0 value
+ * that is not a valid dithering seed is not decompressed
+ */
+static void
+test_float_dither_bad_seed(void)
+{
+	static const int bad_seed[] = { 0, -1, -12345, 10001 };
+	fitsfile *fptr;
+	int status;
+	float *original, *decompressed;
+	size_t k;
+
+	original = malloc(64 * 64 * sizeof *original);
+	decompressed = malloc(64 * 64 * sizeof *decompressed);
+	fail_if(original == NULL || decompressed == NULL);
+
+	for (k = 0; k < sizeof bad_seed / sizeof bad_seed[0]; k += 1) {
+		compress_float_image(original, SUBTRACTIVE_DITHER_1, 1);
+		overwrite_zdither0(test_path2, bad_seed[k]);
+
+		status = 0;
+		fits_open_file(&fptr, test_path2, READONLY, &status);
+		fail_if(status != 0);
+
+		/* either of these two calls has to report the error */
+		fits_movabs_hdu(fptr, 2, NULL, &status);
+		fits_read_img(fptr, TFLOAT, 1, 64 * 64, NULL, decompressed,
+			NULL, &status);
+		fail_if(status != DATA_DECOMPRESSION_ERR);
+
+		status = 0;
+		fits_clear_errmsg();
+		fits_close_file(fptr, &status);
+		fail_if(status != 0);
+	}
+
+	free(original);
+	free(decompressed);
+}
+
 int
 main(void)
 {
@@ -571,6 +779,10 @@ main(void)
 	test_is_compressed_uncompressed();
 	test_compress_byte_image();
 	test_dither_seed();
+	test_float_dither_seed_from_clock();
+	test_float_dither_seed_from_checksum();
+	test_float_dither_fixed_seed();
+	test_float_dither_bad_seed();
 
 	remove(test_path);
 	remove(test_path2);
