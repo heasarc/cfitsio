@@ -161,6 +161,18 @@ extern int Fitsio_Pthread_Status;
 #    error "can't handle long size given by __riscv_xlen"
 #  endif
 
+#elif defined(__wasm__)
+
+/* WebAssembly is always little endian */
+
+#define BYTESWAPPED TRUE
+
+#  if defined(__wasm64__)
+#    define LONGSIZE 64
+#  else
+#    define LONGSIZE 32
+#  endif
+
 /* ============================================================== */
 /*  the following are all 32-bit byteswapped platforms            */
 

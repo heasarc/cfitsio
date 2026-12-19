@@ -94,11 +94,23 @@ IF(USE_BZIP2)
    ADD_DEFINITIONS(-DHAVE_BZIP2=1)
 ENDIF(USE_BZIP2)
 
-# Math library (not available in MSVC or MINGW)
-IF(MSVC OR MINGW)
+# Math library (not available in MSVC or MINGW; part of libc in Emscripten)
+IF(MSVC OR MINGW OR EMSCRIPTEN)
    SET(M_LIB "")
 ELSE()
    FIND_LIBRARY(M_LIB m)
+ENDIF()
+
+IF(EMSCRIPTEN)
+   # cfortran.h cannot work out the Fortran compiler from the C compiler here.
+   # Use the GNU Fortran conventions for the Fortran wrappers, as configure
+   # does by default when it finds no Fortran compiler:
+   ADD_DEFINITIONS(-Dg77Fortran)
+
+   # The test programs and utilities are run with node.  Give them access to
+   # the host file system, a heap that can grow, and more than the default
+   # 64 kB stack:
+   ADD_LINK_OPTIONS(-sNODERAWFS=1 -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=5MB)
 ENDIF()
 
 # Support for remote file drivers is not implemented for native Windows:
@@ -366,14 +378,14 @@ IF (TESTS)
 
     ADD_EXECUTABLE(TestProg utilities/testprog.c)
     TARGET_LINK_LIBRARIES(TestProg ${LIB_NAME})
-    ADD_TEST(TestProg TestProg)
+    ADD_TEST(NAME TestProg COMMAND TestProg)
     # Copy testprog.tpt to build directory to allow quick test
     # of ./TestProg (or .\Release\TestProg.exe in MSVC):
     FILE(COPY ${CMAKE_CURRENT_SOURCE_DIR}/testprog.tpt DESTINATION ${CMAKE_CURRENT_BINARY_DIR})
 
     ADD_EXECUTABLE(cookbook utilities/cookbook.c)
     TARGET_LINK_LIBRARIES(cookbook ${LIB_NAME})
-    ADD_TEST(cookbook cookbook)
+    ADD_TEST(NAME cookbook COMMAND cookbook)
 
     install(TARGETS cookbook RUNTIME DESTINATION bin)
 
