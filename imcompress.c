@@ -1476,6 +1476,15 @@ int imcomp_calc_max_elem (int comptype, int nx, int zbitpix, int blocksize)
         else
             return( (int) (nx * 4.4 + 26));   /* will be compressing 32-bit int array */
     }
+    else if (comptype == PLIO_1)
+    {
+        /* pl_p2li writes a 7-word header, then in the worst case 3 short
+           words per pixel (a 2-word "set high value" for a jump > 4095,
+           plus a 1-word run).  This happens when adjacent nonzero pixels
+           alternate by more than 4095, e.g. 1, 5000, 1, 5000, ...       */
+
+        return((int) ((3 * (size_t) nx + 7) * sizeof(short)));
+    }
     else
         return(nx * sizeof(int));
 }
@@ -3656,6 +3665,12 @@ int fits_write_compressed_img(fitsfile *fptr,   /* I - FITS file pointer     */
         }
 
         tilesize[ii] = (fptr->Fptr)->tilesize[ii];
+        if (tilesize[ii] < 1)
+        {
+            ffpmsg("invalid tile size <= 0 (fits_write_compressed_img)");
+            free(buffer);
+            return(*status = DATA_COMPRESSION_ERR);
+        }        
         tiledim[ii] = (naxis[ii] - 1) / tilesize[ii] + 1;
         ftile[ii]   = (fpixel[ii] - 1)   / tilesize[ii] + 1;
         ltile[ii]   = minvalue((lpixel[ii] - 1) / tilesize[ii] + 1, 
@@ -4527,7 +4542,7 @@ int fits_read_compressed_img(fitsfile *fptr,   /* I - FITS file pointer      */
 
     if (buffer == NULL)
     {
-	    ffpmsg("Out of memory (fits_read_compress_img)");
+	    ffpmsg("Out of memory (fits_read_compressed_img)");
 	    return (*status = MEMORY_ALLOCATION);
     }
 	
@@ -4538,7 +4553,7 @@ int fits_read_compressed_img(fitsfile *fptr,   /* I - FITS file pointer      */
 
         if (bnullarray == NULL)
         {
-	    ffpmsg("Out of memory (fits_read_compress_img)");
+	    ffpmsg("Out of memory (fits_read_compressed_img)");
             free(buffer);
 	    return (*status = MEMORY_ALLOCATION);
         }
@@ -4587,6 +4602,14 @@ int fits_read_compressed_img(fitsfile *fptr,   /* I - FITS file pointer      */
         }
 
         tilesize[ii] = (fptr->Fptr)->tilesize[ii];
+        if (tilesize[ii] < 1)
+        {
+            ffpmsg("invalid tile size <= 0 (fits_read_compressed_img)");
+            if (nullcheck == 2)
+                free(bnullarray);
+            free(buffer);
+            return(*status = DATA_DECOMPRESSION_ERR);
+        }        
         tiledim[ii] = (naxis[ii] - 1) / tilesize[ii] + 1;
         ftile[ii]   = (fpixel[ii] - 1)   / tilesize[ii] + 1;
         ltile[ii]   = minvalue((lpixel[ii] - 1) / tilesize[ii] + 1, 
@@ -4723,7 +4746,7 @@ int fits_read_write_compressed_img(fitsfile *fptr,   /* I - FITS file pointer   
 
     if (!fits_is_compressed_image(fptr, status) )
     {
-        ffpmsg("CHDU is not a compressed image (fits_read_compressed_img)");
+        ffpmsg("CHDU is not a compressed image (fits_read_write_compressed_img)");
         return(*status = DATA_DECOMPRESSION_ERR);
     }
 
@@ -4822,7 +4845,7 @@ int fits_read_write_compressed_img(fitsfile *fptr,   /* I - FITS file pointer   
 
     if (buffer == NULL)
     {
-	    ffpmsg("Out of memory (fits_read_compress_img)");
+	    ffpmsg("Out of memory (fits_read_write_compressed_img)");
 	    return (*status = MEMORY_ALLOCATION);
     }
 
@@ -4865,6 +4888,12 @@ int fits_read_write_compressed_img(fitsfile *fptr,   /* I - FITS file pointer   
         }
 
         tilesize[ii] = (fptr->Fptr)->tilesize[ii];
+        if (tilesize[ii] < 1)
+        {
+            ffpmsg("invalid tile size <= 0 (fits_read_write_compressed_img)");
+            free(buffer);
+            return(*status = DATA_DECOMPRESSION_ERR);
+        }        
         tiledim[ii] = (naxis[ii] - 1) / tilesize[ii] + 1;
         ftile[ii]   = (fpixel[ii] - 1)   / tilesize[ii] + 1;
         ltile[ii]   = minvalue((lpixel[ii] - 1) / tilesize[ii] + 1, 
@@ -5358,6 +5387,18 @@ int imcomp_get_compressed_image_par(fitsfile *infptr, int *status)
 	/* by default start with 1st element of random sequence */
         (infptr->Fptr)->dither_seed = 1;  
     } else {
+        /* A value of zero or below is not an error at this point: it is the */
+        /* placeholder that imcomp_init_table writes while a compressed image */
+        /* is being created (0 = take the seed from the system clock, negative */
+        /* = from the checksum of the first tile).  The real seed, in the range */
+        /* 1 to N_RANDOM, replaces it when the first tile is compressed.  The */
+        /* lower limit is enforced in imcomp_decompress_tile, where the seed */
+        /* is used to index the table of random numbers. */
+        if (doffset > N_RANDOM)
+        {
+           ffpmsg("invalid ZDITHER0 value in file");
+           return (*status = DATA_DECOMPRESSION_ERR);
+        }
         (infptr->Fptr)->dither_seed = doffset;
     }
 
@@ -5405,9 +5446,9 @@ int imcomp_get_compressed_image_par(fitsfile *infptr, int *status)
         tstatus = 0;
 	ffgky (infptr, TLONG, keyword, &(infptr->Fptr)->tilesize[ii], NULL, 
                &tstatus);
-        if ((infptr->Fptr)->tilesize[ii] == 0)
+        if ((infptr->Fptr)->tilesize[ii] <= 0)
         {
-           ffpmsg("invalid ZTILE value = 0 in compressed image");
+           ffpmsg("invalid ZTILE value <= 0 in compressed image");
            return (*status = DATA_DECOMPRESSION_ERR);
         }
         
@@ -5418,7 +5459,7 @@ int imcomp_get_compressed_image_par(fitsfile *infptr, int *status)
         }
         rowFactor = ((infptr->Fptr)->znaxis[ii] - 1) / 
                   (infptr->Fptr)->tilesize[ii]+ 1;
-        if (expect_nrows > LONG_MAX/rowFactor)
+        if (rowFactor == 0 || expect_nrows > LONG_MAX/rowFactor)
         {
            ffpmsg("numerical overflow in imcomp_get_compressed_image_par");
            return(*status = DATA_DECOMPRESSION_ERR);          
@@ -6477,6 +6518,20 @@ int imcomp_decompress_tile (fitsfile *infptr,
     if (*status)  {  /* error uncompressing the tile */
             free(idata);
             return (*status);
+    }
+
+    /* The unquantize routines below index the table of N_RANDOM random */
+    /* numbers with the dithering seed, so a seed outside of the range */
+    /* 1 to N_RANDOM (a corrupt ZDITHER0 keyword) must not get that far. */
+    if ((datatype == TFLOAT || datatype == TDOUBLE) &&
+        (infptr->Fptr)->quantize_level != NO_QUANTIZE &&
+        ((infptr->Fptr)->quantize_method == SUBTRACTIVE_DITHER_1 ||
+         (infptr->Fptr)->quantize_method == SUBTRACTIVE_DITHER_2) &&
+        ((infptr->Fptr)->dither_seed < 1 || (infptr->Fptr)->dither_seed > N_RANDOM))
+    {
+        ffpmsg("invalid ZDITHER0 value in file");
+        free(idata);
+        return (*status = DATA_DECOMPRESSION_ERR);
     }
 
     /* ************************************************************* */

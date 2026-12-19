@@ -34,13 +34,13 @@ SERVICES PROVIDED HEREUNDER."
 #ifndef _FITSIO_H
 #define _FITSIO_H
 
-#define CFITSIO_VERSION 4.7.0
+#define CFITSIO_VERSION 4.8.0
 /* Minor and micro numbers must not exceed 99 under current method
    of version representataion in ffvers(). */
 #define CFITSIO_MICRO 0
-#define CFITSIO_MINOR 7
+#define CFITSIO_MINOR 8
 #define CFITSIO_MAJOR 4
-#define CFITSIO_SONAME 10
+#define CFITSIO_SONAME 11
 
 /* the SONAME is incremented in a new release if the binary shared */
 /* library (on linux and Mac systems) is not backward compatible */
