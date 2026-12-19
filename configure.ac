@@ -579,7 +579,8 @@ if test "$HAVE_FLOCK_T" != 1; then
 fi
 
 # ------------------------------------------------------------------------------
-# Define _REENTRANT & add -lpthread to LIBS if reentrant multithreading enabled:
+# Define _REENTRANT & add -lpthread to LIBS if reentrant multithreading enabled
+# (not needed where the C library provides pthreads, as on Android):
 # ------------------------------------------------------------------------------
 if test "x$BUILD_REENTRANT" = xyes; then
   AC_DEFINE(_REENTRANT)
@@ -589,7 +590,7 @@ if test "x$BUILD_REENTRANT" = xyes; then
   if test "x$EXT" = xdarwin; then
     AC_DEFINE([_DARWIN_C_SOURCE])
   fi
-  AC_CHECK_LIB([pthread],[main],[],[AC_MSG_ERROR(Unable to locate pthread library needed when enabling reentrant multithreading)])
+  AC_SEARCH_LIBS([pthread_create],[pthread],[],[AC_MSG_ERROR(Unable to locate pthread library needed when enabling reentrant multithreading)])
 fi
 AC_SUBST(BUILD_REENTRANT)
 
