@@ -375,7 +375,7 @@ IF (TESTS)
     TARGET_LINK_LIBRARIES(cookbook ${LIB_NAME})
     ADD_TEST(cookbook cookbook)
 
-    install(TARGETS cookbook RUNTIME DESTINATION bin)
+    install(TARGETS cookbook RUNTIME DESTINATION bin BUNDLE DESTINATION bin)
 
     # Unit tests in the tests/ directory (mirrors the autotools tests.am list).
     # Each tests/test_*.c is a standalone program linked against the library;
@@ -450,9 +450,12 @@ IF (UTILS)
       set_target_properties(fpack funpack PROPERTIES LINK_FLAGS "setargv.obj")
     endif()
 
-    install(TARGETS fpack funpack fitscopy fitsverify imcopy speed RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    install(TARGETS fpack funpack fitscopy fitsverify imcopy speed
+            RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+            BUNDLE DESTINATION ${CMAKE_INSTALL_BINDIR})
     IF(HAVE_SHMEM_SERVICES)
-      install(TARGETS smem RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+      install(TARGETS smem RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+                           BUNDLE DESTINATION ${CMAKE_INSTALL_BINDIR})
     ENDIF()
 
 ENDIF(UTILS)
