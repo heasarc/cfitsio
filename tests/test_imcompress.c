@@ -290,12 +290,12 @@ test_tile_null_substitution(void)
 
 /* Copy a section after reading a valid pixel outside it in the same tile. */
 static void
-test_copy_section_preserves_undefined_pixels(void)
+check_copy_after_read(float *nulval)
 {
 	fitsfile *infptr, *outfptr;
 	int status = 0, anynul = 0;
 	long naxes[2] = { 4, 2 }, first[2] = { 1, 1 };
-	float missing = -404.0f, nulval = 12.5f, value, pixels[2];
+	float missing = -404.0f, value, pixels[2];
 	float data[8] = { 5, missing, 6, 7, 8, 9, 10, 11 };
 	const float tolerance = 0.13f; /* Half a quantization step plus rounding. */
 	char section[] = "2:3,1:1";
@@ -315,7 +315,7 @@ test_copy_section_preserves_undefined_pixels(void)
 	fits_open_image(&infptr, test_path, READONLY, &status);
 	fail_if(status != 0);
 	fail_if(!fits_is_compressed_image(infptr, &status) || status != 0);
-	fits_read_pix(infptr, TFLOAT, first, 1, &nulval, &value, &anynul, &status);
+	fits_read_pix(infptr, TFLOAT, first, 1, nulval, &value, &anynul, &status);
 	fail_if(status != 0 || !(fabsf(value - 5.0f) < tolerance));
 
 	fits_create_file(&outfptr, "!" test_path2, &status);
@@ -332,6 +332,15 @@ test_copy_section_preserves_undefined_pixels(void)
 		!(fabsf(pixels[1] - 6.0f) < tolerance));
 	fits_close_file(outfptr, &status);
 	fail_if(status != 0);
+}
+
+static void
+test_copy_section_preserves_undefined_pixels(void)
+{
+	float nulval = 12.5f;
+
+	check_copy_after_read(&nulval);
+	check_copy_after_read(NULL);
 }
 
 /*
