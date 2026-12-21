@@ -231,6 +231,110 @@ test_rice_compress_short(void)
 }
 
 /*
+ * The first read converts the whole tile, including the blank pixel.
+ * Later reads must use their own null handling even on the same tile.
+ */
+static void
+test_tile_null_substitution(void)
+{
+	fitsfile *fptr;
+	int status = 0, anynul = 0;
+	long naxes[2] = { 4, 2 };
+	long good[2] = { 1, 1 }, missing[2] = { 2, 1 };
+	short blank = -32768;
+	short data[8] = { 5, blank, 6, 7, 8, 9, 10, 11 };
+	float nulval = -111, value = 0;
+	char flag = 1;
+
+	fits_create_file(&fptr, "!" test_path, &status);
+	fail_if(status != 0);
+	fits_set_compression_type(fptr, RICE_1, &status);
+	fits_set_tile_dim(fptr, 2, naxes, &status);
+	fits_create_img(fptr, SHORT_IMG, 2, naxes, &status);
+	fail_if(status != 0);
+	fits_update_key(fptr, TSHORT, "BLANK", &blank, NULL, &status);
+	fits_write_img(fptr, TSHORT, 1, 8, data, &status);
+	fits_close_file(fptr, &status);
+	fail_if(status != 0);
+
+	fits_open_image(&fptr, test_path, READONLY, &status);
+	fail_if(status != 0);
+	fail_if(!fits_is_compressed_image(fptr, &status) || status != 0);
+
+	fits_read_pix(fptr, TFLOAT, good, 1, &nulval, &value, &anynul, &status);
+	fail_if(status != 0 || value != 5);
+
+	nulval = -222;
+	fits_read_pix(fptr, TFLOAT, missing, 1, &nulval, &value, &anynul,
+		&status);
+	fail_if(status != 0 || !anynul || value != -222);
+
+	/* Switch to flags, then read the blank from the cached tile. */
+	fits_read_pixnull(fptr, TFLOAT, good, 1, &value, &flag, &anynul,
+		&status);
+	fail_if(status != 0 || flag || value != 5);
+	fits_read_pixnull(fptr, TFLOAT, missing, 1, &value, &flag, &anynul,
+		&status);
+	fail_if(status != 0 || !anynul || !flag);
+
+	/* Read the stored BLANK without substitution, then re-enable it. */
+	fits_read_pix(fptr, TFLOAT, missing, 1, NULL, &value, &anynul, &status);
+	fail_if(status != 0 || anynul || value != blank);
+	fits_read_pix(fptr, TFLOAT, missing, 1, &nulval, &value, &anynul,
+		&status);
+	fail_if(status != 0 || !anynul || value != -222);
+
+	fits_close_file(fptr, &status);
+	fail_if(status != 0);
+}
+
+/* Copy a section after reading a valid pixel outside it in the same tile. */
+static void
+test_copy_section_preserves_undefined_pixels(void)
+{
+	fitsfile *infptr, *outfptr;
+	int status = 0, anynul = 0;
+	long naxes[2] = { 4, 2 }, first[2] = { 1, 1 };
+	float missing = -404.0f, nulval = 12.5f, value, pixels[2];
+	float data[8] = { 5, missing, 6, 7, 8, 9, 10, 11 };
+	const float tolerance = 0.13f; /* Half a quantization step plus rounding. */
+	char section[] = "2:3,1:1";
+
+	fits_create_file(&infptr, "!" test_path, &status);
+	fail_if(status != 0);
+	fits_set_compression_type(infptr, RICE_1, &status);
+	fits_set_tile_dim(infptr, 2, naxes, &status);
+	fits_set_quantize_level(infptr, -0.25f, &status);
+	fits_set_quantize_method(infptr, SUBTRACTIVE_DITHER_1, &status);
+	fits_set_dither_seed(infptr, 1, &status);
+	fits_create_img(infptr, FLOAT_IMG, 2, naxes, &status);
+	fits_write_imgnull(infptr, TFLOAT, 1, 8, data, &missing, &status);
+	fits_close_file(infptr, &status);
+	fail_if(status != 0);
+
+	fits_open_image(&infptr, test_path, READONLY, &status);
+	fail_if(status != 0);
+	fail_if(!fits_is_compressed_image(infptr, &status) || status != 0);
+	fits_read_pix(infptr, TFLOAT, first, 1, &nulval, &value, &anynul, &status);
+	fail_if(status != 0 || !(fabsf(value - 5.0f) < tolerance));
+
+	fits_create_file(&outfptr, "!" test_path2, &status);
+	fail_if(status != 0);
+	fits_copy_image_section(infptr, outfptr, section, &status);
+	fits_close_file(outfptr, &status);
+	fits_close_file(infptr, &status);
+	fail_if(status != 0);
+
+	fits_open_image(&outfptr, test_path2, READONLY, &status);
+	fail_if(status != 0);
+	fits_read_pix(outfptr, TFLOAT, first, 2, NULL, pixels, &anynul, &status);
+	fail_if(status != 0 || !isnan(pixels[0]) ||
+		!(fabsf(pixels[1] - 6.0f) < tolerance));
+	fits_close_file(outfptr, &status);
+	fail_if(status != 0);
+}
+
+/*
  * Test GZIP compression roundtrip
  */
 static void
@@ -773,6 +877,8 @@ main(void)
 	test_quantize_level();
 	test_noise_bits();
 	test_rice_compress_short();
+	test_tile_null_substitution();
+	test_copy_section_preserves_undefined_pixels();
 	test_gzip_compress();
 	test_plio_compress();
 	test_hcompress_compress();

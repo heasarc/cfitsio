@@ -5964,6 +5964,18 @@ int imcomp_decompress_tile (fitsfile *infptr,
 
 /* This routine decompresses one tile of the image */
 {
+    /* Store the null settings just after the cached pixels to keep the
+       FITSfile layout unchanged. Use memcpy since the end of the pixel
+       array need not be aligned for this structure. */
+    struct {
+        int nullcheck;
+        int pixlen;
+        unsigned char nulval[sizeof(double)];
+    } cached = {0};
+    /* Conversion can reset nullcheck when ZBLANK is absent. */
+    const int requested_nullcheck = nullcheck;
+    FITSfile *file;
+    unsigned char *tiledata;
     int *idata = 0;
     int tiledatatype, pixlen = 0;          /* uncompressed integer data */
     size_t idatalen, tilebytesize;
@@ -5971,7 +5983,7 @@ int imcomp_decompress_tile (fitsfile *infptr,
     unsigned char *cbuf; /* compressed data */
     unsigned char charnull = 0;
     short snull = 0;
-    int blocksize, ntilebins, tilecol = 0;
+    int blocksize, tilecol = 0;
     float fnulval=0;
     float *tempfloat = 0;
     double *tempdouble = 0;
@@ -5984,43 +5996,67 @@ int imcomp_decompress_tile (fitsfile *infptr,
     if (*status > 0)
        return(*status);
 
+    file = infptr->Fptr;
 
     /* **************************************************************** */
-    /* allocate pointers to array of cached uncompressed tiles, if not already done */
-    if ((infptr->Fptr)->tilerow == 0)  {
+    /* Skip caching tiles that are one full image row. */
+    if (!file->tilerow &&
+        (file->znaxis[0] != file->tilesize[0] || file->tilesize[1] != 1)) {
+        long ntilebins = (file->znaxis[0] - 1) / file->tilesize[0] + 1;
+        int *rows = calloc(ntilebins, sizeof *rows);
+        void **pixels = calloc(ntilebins, sizeof *pixels);
+        void **flags = calloc(ntilebins, sizeof *flags);
+        long *sizes = calloc(ntilebins, sizeof *sizes);
+        int *types = calloc(ntilebins, sizeof *types);
+        int *hasnull = calloc(ntilebins, sizeof *hasnull);
 
-      /* calculate number of column bins of compressed tile */
-      ntilebins =  (((infptr->Fptr)->znaxis[0] - 1) / ((infptr->Fptr)->tilesize[0])) + 1;
-
-     if ((infptr->Fptr)->znaxis[0]   != (infptr->Fptr)->tilesize[0] ||
-        (infptr->Fptr)->tilesize[1] != 1 ) {   /* don't cache the tile if only single row of the image */
-
-        (infptr->Fptr)->tilerow = (int *) calloc (ntilebins, sizeof(int));
-        (infptr->Fptr)->tiledata = (void**) calloc (ntilebins, sizeof(void*));
-        (infptr->Fptr)->tilenullarray = (void **) calloc (ntilebins, sizeof(char*));
-        (infptr->Fptr)->tiledatasize = (long *) calloc (ntilebins, sizeof(long));
-        (infptr->Fptr)->tiletype = (int *) calloc (ntilebins, sizeof(int));
-        (infptr->Fptr)->tileanynull = (int *) calloc (ntilebins, sizeof(int));
-      }
+        /* Caching is optional. The lookup and cleanup paths use tilerow
+           as the indicator that all six arrays have been allocated. */
+        if (rows && pixels && flags && sizes && types && hasnull) {
+            file->tiledata = pixels;
+            file->tilenullarray = flags;
+            file->tiledatasize = sizes;
+            file->tiletype = types;
+            file->tileanynull = hasnull;
+            file->tilerow = rows;
+        } else {
+            free(rows);
+            free(pixels);
+            free(flags);
+            free(sizes);
+            free(types);
+            free(hasnull);
+        }
     }
- 
+
     /* **************************************************************** */
-    /* check if this tile was cached; if so, just copy it out */
-    if ((infptr->Fptr)->tilerow)  {
-      /* calculate the column bin of the compressed tile */
-      tilecol = (nrow - 1) % ((long)(((infptr->Fptr)->znaxis[0] - 1) / ((infptr->Fptr)->tilesize[0])) + 1);
+    /* Check whether the cached tile is compatible with this read. */
+    if (file->tilerow) {
+        tilecol = (nrow - 1) % ((file->znaxis[0] - 1) / file->tilesize[0] + 1);
 
-      if (nrow == (infptr->Fptr)->tilerow[tilecol] && datatype == (infptr->Fptr)->tiletype[tilecol] ) {
+        if (nrow == file->tilerow[tilecol] && datatype == file->tiletype[tilecol]) {
+            int anynull = file->tileanynull[tilecol];
+            int match;
 
-         memcpy(buffer, ((infptr->Fptr)->tiledata)[tilecol], (infptr->Fptr)->tiledatasize[tilecol]);
-	 
-	 if (nullcheck == 2)
-             memcpy(bnullarray, (infptr->Fptr)->tilenullarray[tilecol], tilelen);
+            tiledata = file->tiledata[tilecol];
+            tilesize = file->tiledatasize[tilecol];
+            memcpy(&cached, tiledata + tilesize, sizeof cached);
+            match = cached.nullcheck == requested_nullcheck &&
+                    (LONGLONG)tilelen * cached.pixlen == tilesize;
 
-         *anynul = (infptr->Fptr)->tileanynull[tilecol];
+            /* The replacement matters only if we substituted a null.
+               Compare bytes so that identical NaNs also hit the cache. */
+            if (match && requested_nullcheck == 1 && anynull)
+                match = nulval && memcmp(cached.nulval, nulval, cached.pixlen) == 0;
 
-         return(*status);
-       }
+            if (match) {
+                memcpy(buffer, tiledata, tilesize);
+                if (requested_nullcheck == 2)
+                    memcpy(bnullarray, file->tilenullarray[tilecol], tilelen);
+                *anynul = anynull;
+                return (*status);
+            }
+        }
     }
 
     /* **************************************************************** */
@@ -6900,65 +6936,51 @@ int imcomp_decompress_tile (fitsfile *infptr,
     free(idata);  /* don't need the uncompressed tile any more */
 
     /* **************************************************************** */
-    /* cache the tile, in case the application wants it again  */
+    /* Cache successful conversions for subsequent reads. */
+    if (*status == 0 && file->tilerow) {
+        if (tilelen <= 0 || pixlen <= 0 || (size_t)pixlen > sizeof cached.nulval ||
+            tilelen > (LONG_MAX - (long)sizeof cached) / pixlen)
+            return (*status);
+        tilesize = (long)pixlen * tilelen;
 
-    /*   Don't cache the tile if tile is a single row of the image; 
-         it is less likely that the cache will be used in this cases,
-	 so it is not worth the time and the memory overheads.
-    */
-    
-    if ((infptr->Fptr)->tilerow)  {  /* make sure cache has been allocated */
-     if ((infptr->Fptr)->znaxis[0]   != (infptr->Fptr)->tilesize[0] ||
-        (infptr->Fptr)->tilesize[1] != 1 )
-     {
-      tilesize = (long)pixlen * tilelen;
+        if (tilesize != file->tiledatasize[tilecol] ||
+            datatype != file->tiletype[tilecol]) {
+            file->tilerow[tilecol] = 0;
+            file->tiledatasize[tilecol] = 0;
+            file->tiletype[tilecol] = 0;
+            free(file->tiledata[tilecol]);
+            free(file->tilenullarray[tilecol]);
+            file->tilenullarray[tilecol] = NULL;
 
-      /* check that tile size/type has not changed */
-      if (tilesize != (infptr->Fptr)->tiledatasize[tilecol] ||
-        datatype != (infptr->Fptr)->tiletype[tilecol] )  {
+            /* tiledatasize counts only the pixel bytes. */
+            file->tiledata[tilecol] = malloc(tilesize + sizeof cached);
+            if (!file->tiledata[tilecol])
+                return (*status);
 
-        if (((infptr->Fptr)->tiledata)[tilecol]) {
-            free(((infptr->Fptr)->tiledata)[tilecol]);	    
-        }
-	
-        if (((infptr->Fptr)->tilenullarray)[tilecol]) {
-            free(((infptr->Fptr)->tilenullarray)[tilecol]);
-        }
-	
-        ((infptr->Fptr)->tilenullarray)[tilecol] = 0;
-        ((infptr->Fptr)->tilerow)[tilecol] = 0;
-        ((infptr->Fptr)->tiledatasize)[tilecol] = 0;
-        ((infptr->Fptr)->tiletype)[tilecol] = 0;
-
-        /* allocate new array(s) */
-	((infptr->Fptr)->tiledata)[tilecol] = malloc(tilesize);
-
-	if (((infptr->Fptr)->tiledata)[tilecol] == 0)
-	   return (*status);
-
-        if (nullcheck == 2) {  /* also need array of null pixel flags */
-	    (infptr->Fptr)->tilenullarray[tilecol] = malloc(tilelen);
-	    if ((infptr->Fptr)->tilenullarray[tilecol] == 0)
-	        return (*status);
+            file->tiledatasize[tilecol] = tilesize;
+            file->tiletype[tilecol] = datatype;
         }
 
-        (infptr->Fptr)->tiledatasize[tilecol] = tilesize;
-        (infptr->Fptr)->tiletype[tilecol] = datatype;
-      }
-
-      /* copy the tile array(s) into cache buffer */
-      memcpy((infptr->Fptr)->tiledata[tilecol], buffer, tilesize);
-
-      if (nullcheck == 2) {
-	    if ((infptr->Fptr)->tilenullarray != 0)  {
-       	      (infptr->Fptr)->tilenullarray[tilecol] = malloc(tilelen);
+        /* A read can request null flags without changing size or type. */
+        if (requested_nullcheck == 2) {
+            if (!file->tilenullarray[tilecol]) {
+                file->tilenullarray[tilecol] = malloc(tilelen);
+                if (!file->tilenullarray[tilecol])
+                    return (*status);
             }
-            memcpy((infptr->Fptr)->tilenullarray[tilecol], bnullarray, tilelen);
-      }
+            memcpy(file->tilenullarray[tilecol], bnullarray, tilelen);
+        }
 
-      (infptr->Fptr)->tilerow[tilecol] = nrow;
-      (infptr->Fptr)->tileanynull[tilecol] = *anynul;
-     }
+        cached.nullcheck = requested_nullcheck;
+        cached.pixlen = pixlen;
+        if (requested_nullcheck == 1 && *anynul)
+            memcpy(cached.nulval, nulval, pixlen);
+
+        tiledata = file->tiledata[tilecol];
+        memcpy(tiledata, buffer, tilesize);
+        memcpy(tiledata + tilesize, &cached, sizeof cached);
+        file->tileanynull[tilecol] = *anynul;
+        file->tilerow[tilecol] = nrow;
     }
     return (*status);
 }
